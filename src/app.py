@@ -1,8 +1,42 @@
 import argparse, csv, io, json, secrets, threading, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
 from analysis_engine import demo
 from github_client import GitHub, AuditError
+
+MAX_CONNECTIONS = 12
+REQUEST_TIMEOUT = 10
+MAX_BODY = 4096
+
+class LocalServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, address, handler):
+        self.slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+        super().__init__(address, handler)
+
+    def get_request(self):
+        connection, address = super().get_request()
+        connection.settimeout(REQUEST_TIMEOUT)
+        return connection, address
+
+    def process_request(self, request, address):
+        if not self.slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, address)
+        except BaseException:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request, address):
+        try:
+            super().process_request_thread(request, address)
+        finally:
+            self.slots.release()
+
 
 WEB=Path(__file__).parent/"web"
 def report_pdf(result):
@@ -48,16 +82,22 @@ def make_server(port=0):
         def json_data(self,data,status=200):
             self.send_data(json.dumps(data,ensure_ascii=False).encode(),"application/json; charset=utf-8",status)
         def allowed_host(self):
-            return self.headers.get("Host")==f"127.0.0.1:{self.server.server_port}"
+            return self.headers.get_all("Host") == [f"127.0.0.1:{self.server.server_port}"]
+        def valid_session(self):
+            values = self.headers.get_all("X-StarAudit-Session", [])
+            return len(values) == 1 and values[0].isascii() and secrets.compare_digest(values[0], nonce)
+        def valid_origin(self, required=False):
+            values = self.headers.get_all("Origin", [])
+            return (not values and not required) or values == [f"http://127.0.0.1:{self.server.server_port}"]
         def do_GET(self):
-            if not self.allowed_host(): return self.json_data({"error":"Invalid host"},403)
+            if not self.allowed_host() or not self.valid_origin(): return self.json_data({"error":"Invalid host or origin"},403)
             files={"/":("index.html","text/html; charset=utf-8"),"/style.css":("style.css","text/css"),"/app.js":("app.js","application/javascript")}
             if self.path in files:
                 name,ctype=files[self.path]
                 content=(WEB/name).read_bytes()
                 if name=="index.html": content=content.replace(b"__NONCE__",nonce.encode())
                 return self.send_data(content,ctype)
-            if self.headers.get("X-StarAudit-Session")!=nonce: return self.json_data({"error":"Invalid session"},403)
+            if not self.valid_session(): return self.json_data({"error":"Invalid session"},403)
             result=state["result"]
             if self.path=="/api/result": return self.json_data(result)
             if result is None: return self.json_data({"error":"Run an audit or open the demo before exporting."},409)
@@ -71,13 +111,19 @@ def make_server(port=0):
                 return self.send_data(data,"application/pdf",filename="staraudit.pdf")
             return self.json_data({"error":"Not found"},404)
         def do_POST(self):
-            if not self.allowed_host() or self.headers.get("Origin")!=f"http://127.0.0.1:{self.server.server_port}" or self.headers.get("X-StarAudit-Session")!=nonce:
+            if not self.allowed_host() or not self.valid_origin(required=True) or not self.valid_session():
                 return self.json_data({"error":"Invalid session or origin"},403)
             if self.path!="/api/audit": return self.json_data({"error":"Not found"},404)
             try:
-                length=int(self.headers.get("Content-Length","0"))
-                if not 0<length<=4096: raise ValueError()
-                data=json.loads(self.rfile.read(length))
+                if self.headers.get_all("Transfer-Encoding") or len(self.headers.get_all("Content-Length", [])) != 1:
+                    raise ValueError()
+                if self.headers.get_content_type() != "application/json":
+                    return self.json_data({"error":"Expected application/json."},415)
+                length=int(self.headers["Content-Length"])
+                if not 0 < length <= MAX_BODY: raise ValueError()
+                raw=self.rfile.read(length)
+                if len(raw) != length: raise ValueError()
+                data=json.loads(raw)
                 if not isinstance(data,dict): raise ValueError()
                 if not lock.acquire(False): return self.json_data({"error":"An audit is already running."},409)
                 try:
@@ -89,8 +135,9 @@ def make_server(port=0):
                 finally: lock.release()
                 return self.json_data(result)
             except AuditError as exc: return self.json_data({"error":str(exc)},400)
-            except (ValueError,TypeError): return self.json_data({"error":"Invalid request."},400)
-    return ThreadingHTTPServer(("127.0.0.1",port),Handler)
+            except (ValueError,TypeError,RecursionError): return self.json_data({"error":"Invalid request."},400)
+            except TimeoutError: return self.json_data({"error":"Request timed out."},408)
+    return LocalServer(("127.0.0.1",port),Handler)
 
 def main():
     parser=argparse.ArgumentParser(description="CLUTCH-StarAudit")
