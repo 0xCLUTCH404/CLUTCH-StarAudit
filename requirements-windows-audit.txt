@@ -1,0 +1,7 @@
+# Exact Python packages used for reconstructed Windows bundle 09db9ea.
+# Runtime dependencies and packaging tools; not an installation manifest.
+reportlab==4.4.10
+Pillow==13.0.0
+charset-normalizer==3.5.3
+PyInstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11
