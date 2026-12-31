@@ -1,4 +1,4 @@
-import json, os, re, sys, threading, unittest
+import http.client, json, os, re, sys, threading, unittest
 from pathlib import Path
 from unittest.mock import patch
 from urllib.request import Request, urlopen
@@ -95,7 +95,7 @@ class ServerTests(unittest.TestCase):
         with self.assertRaises(HTTPError) as ctx: urlopen(self.base+"/api/result")
         self.assertEqual(ctx.exception.code,403)
     def test_exports(self):
-        req=Request(self.base+"/api/audit",data=b'{"mode":"demo"}',headers={"X-StarAudit-Session":self.token,"Origin":self.base})
+        req=Request(self.base+"/api/audit",data=b'{"mode":"demo"}',headers={"Content-Type":"application/json","X-StarAudit-Session":self.token,"Origin":self.base})
         with urlopen(req): pass
         for kind in ("json","csv"):
             with urlopen(Request(self.base+"/export/"+kind,headers={"X-StarAudit-Session":self.token})) as r:
@@ -104,18 +104,43 @@ class ServerTests(unittest.TestCase):
         with patch("app.GitHub") as factory:
             factory.return_value.audit.return_value=analyze("owner/repo",[],0,"GitHub test")
             data=json.dumps({"mode":"live","repository":"owner/repo","limit":100,"profiles":0,"token":"github_pat_fake"}).encode()
-            req=Request(self.base+"/api/audit",data=data,headers={"X-StarAudit-Session":self.token,"Origin":self.base})
+            req=Request(self.base+"/api/audit",data=data,headers={"Content-Type":"application/json","X-StarAudit-Session":self.token,"Origin":self.base})
             with urlopen(req) as r:
                 body=r.read()
                 self.assertNotIn(b"github_pat_fake",body)
             factory.assert_called_once_with("github_pat_fake")
             factory.return_value.audit.assert_called_once_with("owner/repo",100,0)
     def test_origin_required(self):
-        req=Request(self.base+"/api/audit",data=b'{"mode":"demo"}',headers={"X-StarAudit-Session":self.token,"Origin":"http://evil.test"})
+        req=Request(self.base+"/api/audit",data=b'{"mode":"demo"}',headers={"Content-Type":"application/json","X-StarAudit-Session":self.token,"Origin":"http://evil.test"})
+        with self.assertRaises(HTTPError) as ctx: urlopen(req)
+        self.assertEqual(ctx.exception.code,403)
+    def test_invalid_framing(self):
+        for extra in [("Content-Length", "15"), ("Transfer-Encoding", "chunked"), ("Host", "127.0.0.1")]:
+            with self.subTest(extra=extra):
+                conn=http.client.HTTPConnection("127.0.0.1",self.server.server_port,timeout=3)
+                try:
+                    conn.putrequest("POST","/api/audit")
+                    conn.putheader("Origin",self.base)
+                    conn.putheader("X-StarAudit-Session",self.token)
+                    conn.putheader("Content-Type","application/json")
+                    conn.putheader("Content-Length","15")
+                    conn.putheader(*extra)
+                    conn.endheaders(b'{"mode":"demo"}')
+                    response=conn.getresponse()
+                    self.assertIn(response.status,(400,403))
+                    response.read()
+                finally:
+                    conn.close()
+    def test_wrong_content_type(self):
+        req=Request(self.base+"/api/audit",data=b'{"mode":"demo"}',headers={"X-StarAudit-Session":self.token,"Origin":self.base})
+        with self.assertRaises(HTTPError) as ctx: urlopen(req)
+        self.assertEqual(ctx.exception.code,415)
+    def test_cross_origin_get(self):
+        req=Request(self.base+"/api/result",headers={"X-StarAudit-Session":self.token,"Origin":"http://example.invalid"})
         with self.assertRaises(HTTPError) as ctx: urlopen(req)
         self.assertEqual(ctx.exception.code,403)
     def test_demo_post(self):
-        req=Request(self.base+"/api/audit",data=b'{"mode":"demo"}',headers={"X-StarAudit-Session":self.token,"Origin":self.base})
+        req=Request(self.base+"/api/audit",data=b'{"mode":"demo"}',headers={"Content-Type":"application/json","X-StarAudit-Session":self.token,"Origin":self.base})
         with urlopen(req) as r: self.assertEqual(json.load(r)["observed"],demo()["observed"])
 
 if __name__=="__main__": unittest.main()
