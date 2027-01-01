@@ -27,5 +27,5 @@ jobs:
         run: python -m pip install pip-audit==2.10.1
       - name: Audit resolved runtime dependencies
         run: python -m pip_audit --strict --progress-spinner off -r requirements.txt
-      - name: Audit exact reconstructed Windows package dependencies
-        run: python -m pip_audit --strict --progress-spinner off --no-deps -r requirements-windows-audit.txt
+      - name: Audit resolved runtime and packaging dependencies
+        run: python -m pip_audit --strict --progress-spinner off -r requirements.txt -r requirements-build.txt
