@@ -1,0 +1,49 @@
+name: Windows desktop
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install and audit isolated runtime and packaging dependencies
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m venv "$env:RUNNER_TEMP\clutch-build"
+          $build = "$env:RUNNER_TEMP\clutch-build\Scripts\python.exe"
+          & $build -m pip install --require-hashes --only-binary=:all: -r requirements-bootstrap.txt
+          & $build -m pip install -r requirements.txt -r requirements-build.txt
+          & $build -m pip check
+          & $build -m pip list --format=json
+          python -m venv "$env:RUNNER_TEMP\clutch-audit"
+          $audit = "$env:RUNNER_TEMP\clutch-audit\Scripts\python.exe"
+          & $audit -m pip install --require-hashes --only-binary=:all: -r requirements-bootstrap.txt
+          & $audit -m pip install pip-audit==2.10.1
+          & $audit -m pip_audit --strict --progress-spinner off --path "$env:RUNNER_TEMP\clutch-build\Lib\site-packages"
+      - name: Run existing tests with audited runtime
+        shell: pwsh
+        run: '& "$env:RUNNER_TEMP\clutch-build\Scripts\python.exe" -m unittest discover -s tests -v'
+      - name: Compile the portable application
+        shell: pwsh
+        run: '& "$env:RUNNER_TEMP\clutch-build\Scripts\python.exe" -m PyInstaller --clean --noconfirm --onefile --name CLUTCH-StarAudit --add-data "src/web;web" src/app.py'
+      - name: Test exact packaged app and offline export paths
+        run: python scripts/test-packaged-launch.py dist/CLUTCH-StarAudit.exe
+      - name: Generate checksum
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash -LiteralPath dist/CLUTCH-StarAudit.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText((Join-Path (Resolve-Path dist).Path 'SHA256SUMS.txt'), "$hash  CLUTCH-StarAudit.exe`n", [Text.UTF8Encoding]::new($false))
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CLUTCH-StarAudit-Windows
+          path: |
+            dist/CLUTCH-StarAudit.exe
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
