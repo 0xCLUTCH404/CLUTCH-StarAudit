@@ -56,9 +56,10 @@ class GitHub:
         if limit not in (100,200,500) or profiles not in (0,10,25): raise AuditError("Invalid sample limit.")
         base="/repos/"+repo
         metadata=self.get(base)
+        if not isinstance(metadata,dict): raise AuditError("Unexpected repository response.")
         total=metadata.get("stargazers_count")
         if type(total) is not int or total<0: raise AuditError("Missing repository star count.")
-        rows=[]; warnings=[]
+        rows=[]; warnings=[]; malformed=0
         detail_available=bool(self.token) or total==0
         if not self.token and total:
             warnings.append("Public metadata only. Add an authorized GitHub token to access the dated stargazer list.")
@@ -66,6 +67,7 @@ class GitHub:
             for page in range(1,limit//100+1):
                 try:
                     batch=self.get(f"{base}/stargazers?per_page=100&page={page}",star=True)
+                    if not isinstance(batch,list): raise AuditError("Unexpected stargazer response.")
                 except AccessDenied:
                     detail_available=bool(rows)
                     warnings.append("GitHub restricted access to the stargazer list. Use a token authorized for this repository. No access restriction was bypassed.")
@@ -74,14 +76,16 @@ class GitHub:
                     if not rows: raise
                     warnings.append("Star sampling stopped: "+str(exc))
                     break
-                if not isinstance(batch,list): raise AuditError("Unexpected stargazer response.")
                 for item in batch:
-                    if not isinstance(item,dict): continue
-                    u=item.get("user")
-                    if not isinstance(u,dict): continue
-                    if u.get("id") is not None:
-                        rows.append(dict(id=u["id"],starred_at=item.get("starred_at"),login=u.get("login")))
+                    u=item.get("user") if isinstance(item,dict) else None
+                    uid=u.get("id") if isinstance(u,dict) else None
+                    if type(uid) is not int or uid<=0:
+                        malformed+=1
+                        continue
+                    rows.append(dict(id=uid,starred_at=item.get("starred_at"),login=u.get("login")))
                 if len(batch)<100 or len(rows)>=total: break
+        if malformed:
+            warnings.append(f"Malformed stargazer records ignored: {malformed}.")
         # Spread profile requests over the returned sample; no per-account results leave the engine.
         if rows and profiles:
             k=min(profiles,len(rows))
@@ -90,6 +94,7 @@ class GitHub:
                 if not isinstance(login,str) or not re.fullmatch(r"[A-Za-z0-9-]{1,100}",login): continue
                 try:
                     p=self.get("/users/"+quote(login,safe=""))
+                    if not isinstance(p,dict): raise AuditError("Unexpected profile response.")
                     row.update(created_at=p.get("created_at"),public_repos=p.get("public_repos"))
                 except AuditError as exc:
                     warnings.append("Profile enrichment stopped: "+str(exc)); break

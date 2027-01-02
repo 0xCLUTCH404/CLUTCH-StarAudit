@@ -72,6 +72,35 @@ class GitHubTests(unittest.TestCase):
                 r=api.audit("a/b",100,10)
                 self.assertEqual(r["observed"],1);self.assertEqual(r["enriched"],1)
                 self.assertEqual(mocked.call_count,3)
+    def test_malformed_metadata(self):
+        api=GitHub("fake_token")
+        for metadata in (None, [], "invalid", 7):
+            with self.subTest(metadata=metadata), patch.object(api,"get",return_value=metadata):
+                with self.assertRaisesRegex(AuditError,"Unexpected repository response"):
+                    api.audit("a/b",100,0)
+    def test_invalid_stargazer_ids(self):
+        api=GitHub("fake_token")
+        timestamp="2026-01-01T00:00:00Z"
+        batch=[{"user":{"id":uid,"login":"sample"},"starred_at":timestamp} for uid in ([], {}, True, "1", -1, 10)]
+        with patch.object(api,"get",side_effect=[{"stargazers_count":6},batch]):
+            result=api.audit("a/b",100,0)
+        self.assertEqual(result["observed"],1)
+        self.assertTrue(any("Malformed" in warning for warning in result["warnings"]))
+    def test_malformed_profile_preserves_stars(self):
+        api=GitHub("fake_token")
+        batch=[{"user":{"id":10,"login":"sample"},"starred_at":"2026-01-01T00:00:00Z"}]
+        with patch.object(api,"get",side_effect=[{"stargazers_count":1},batch,[]]):
+            result=api.audit("a/b",100,10)
+        self.assertEqual(result["observed"],1)
+        self.assertEqual(result["enriched"],0)
+        self.assertTrue(any("Unexpected profile response" in warning for warning in result["warnings"]))
+    def test_malformed_later_page_preserves_sample(self):
+        api=GitHub("fake_token")
+        batch=[{"user":{"id":i,"login":"sample"},"starred_at":"2026-01-01T00:00:00Z"} for i in range(1,101)]
+        with patch.object(api,"get",side_effect=[{"stargazers_count":101},batch,{}]):
+            result=api.audit("a/b",200,0)
+        self.assertEqual(result["observed"],100)
+        self.assertTrue(any("Unexpected stargazer response" in warning for warning in result["warnings"]))
     def test_api_denial_stops(self):
         with patch.dict(os.environ,{"STARAUDIT_GITHUB_TOKEN":"fictional"}):
             api=GitHub()
