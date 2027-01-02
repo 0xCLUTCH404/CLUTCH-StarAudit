@@ -2,6 +2,8 @@
 
 A local, read-only analytics dashboard for repository maintainers to examine aggregate GitHub star activity. Star concentration and profile characteristics are signals, not proof of manipulation. The application never generates stars, follows users or creates accounts.
 
+> **Windows dependency audit pending.** The existing v1.1.1 binary is an experimental preview; its dependency review and authenticated acceptance are not complete. A replacement requires an official corrective Pillow version and successful strict audit. For synthetic/demo or public-total testing only, the core may be run from source without installing optional PDF support. See [release history](https://github.com/0xCLUTCH404/CLUTCH-StarAudit/releases) and [dependency advisory](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9).
+
 ## Quick start (Windows)
 
 1. Install Python 3.10+ and add it to PATH.
