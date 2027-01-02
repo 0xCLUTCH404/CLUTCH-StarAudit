@@ -1,0 +1,24 @@
+name: Authenticated read-only smoke
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  github-api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      # The repository-scoped GitHub Actions token cannot read all dated star
+      # details for the separate fixture repository. A maintainer can instead
+      # run the script locally with a short-lived authorized read-only token,
+      # or explicitly configure the optional CI secret.
+      - name: Validate authorized read-only API integration
+        env:
+          STARAUDIT_GITHUB_TOKEN: ${{ secrets.STARAUDIT_GITHUB_TOKEN }}
+        run: python scripts/check-authenticated-api.py

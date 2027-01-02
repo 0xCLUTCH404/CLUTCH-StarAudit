@@ -6,10 +6,10 @@ A local, read-only analytics dashboard for repository maintainers to examine agg
 
 ## Quick start (Windows)
 
-1. Install Python 3.10+ and add it to PATH.
+1. Install Python 3.11+ for direct PDF support (Python 3.10 can run the standard-library core without PDF support). Add Python to PATH.
 2. Double-click `scripts/Launch-Windows.cmd`. The app opens in your browser on a random loopback port.
 3. Click **Demo** for synthetic data, or enter a real GitHub repository URL and click **Run audit**. Public star totals require no token.
-4. For direct PDF generation, optionally run `scripts/Install-PDF-Support.cmd` (uses the same Python interpreter). Browser Print → Save as PDF is also available.
+4. On Python 3.11+, for direct PDF generation, optionally run `scripts/Install-PDF-Support.cmd` (uses the same Python interpreter). Browser Print → Save as PDF is also available.
 
 ## Authorized live analysis
 
@@ -32,6 +32,10 @@ The token travels only over the local loopback connection and to api.github.com 
 
 The live data sample is not random or necessarily complete. Never interpret a score as a probability of fraud. See [methodology](docs/METHODOLOGY.md).
 
+## Dependency security
+
+Direct PDF requires the stable Pillow version pinned in `requirements.txt`. Do not bypass installation or vulnerability-audit failures. The old v1.1.1 binary was packaged with Pillow 13.0.0 (GHSA-rr9w-vmjp-9cg9); its historical dependency inventory is retained in `requirements-windows-audit.txt`. New Windows builds audit their actual isolated environment before packaging, and must pass the demo/JSON/CSV/PDF smoke test before publication.
+
 ## Development
 
 ```sh
@@ -39,4 +43,4 @@ python -m unittest discover -s tests -v
 python src/app.py --no-browser
 ```
 
-No service or third-party dependency is needed for the core, demo, JSON or CSV. ReportLab is optional for direct PDF generation. No external UI assets or CDNs are used.
+No service or third-party dependency is needed for the core, demo, JSON or CSV. ReportLab and its pinned Pillow dependency are optional for direct PDF generation; the direct PDF requirements need Python 3.11+. No external UI assets or CDNs are used.
